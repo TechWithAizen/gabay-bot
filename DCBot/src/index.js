@@ -149,7 +149,7 @@ client.on("interactionCreate", async (interaction) => {
           { name: "Reason", value: reason, inline: false },
           {
             name: "Delivery",
-            value: `DataStore Saved: ✅ | Live Server Kick: ${res.liveBroadcast ? "✅" : "⚠️ (Will apply on next join)"}`,
+            value: `DataStore Saved: ${res.saved ? "✅" : "⚙️ (Live Server)"} | Live Server Kick: ${res.liveBroadcast ? `✅ ${res.liveMethod || "Instant"}` : "⚠️ (Will apply on next join)"}`,
             inline: false,
           }
         )
@@ -177,7 +177,7 @@ client.on("interactionCreate", async (interaction) => {
           { name: "Reason", value: reason, inline: false },
           {
             name: "Delivery",
-            value: `DataStore Saved: ✅ | Live Server Kick: ${res.liveBroadcast ? "✅" : "⚠️ (Will apply on next join)"}`,
+            value: `DataStore Saved: ${res.saved ? "✅" : "⚙️ (Live Server)"} | Live Server Kick: ${res.liveBroadcast ? `✅ ${res.liveMethod || "Instant"}` : "⚠️ (Will apply on next join)"}`,
             inline: false,
           }
         )
