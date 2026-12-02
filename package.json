@@ -1,0 +1,17 @@
+{
+  "name": "newgen-city-discord-mod-bot",
+  "version": "1.0.0",
+  "description": "Discord remote moderation bot for NEW GEN CITY RP (Ban, Unban, Kick, Comserve, Uncomserve, Check via Roblox Open Cloud)",
+  "main": "src/index.js",
+  "scripts": {
+    "deploy": "node src/deploy-commands.js",
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.16.3",
+    "dotenv": "^16.4.5"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

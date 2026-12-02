@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: newgen-city-discord-bot
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: ROBLOX_UNIVERSE_ID
+        value: "10775520383"
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: DISCORD_CLIENT_ID
+        sync: false
+      - key: DISCORD_GUILD_ID
+        sync: false
+      - key: STAFF_ROLE_IDS
+        sync: false
+      - key: ROBLOX_API_KEY
+        sync: false
+      - key: LOG_WEBHOOK_URL
+        sync: false
