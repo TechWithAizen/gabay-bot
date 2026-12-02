@@ -169,39 +169,88 @@ async function publishModAction(payload) {
 }
 
 /**
+ * Pushes a live action to the shared DataStore queue ("DISCORD_LIVE_QUEUE" inside PunishmentData)
+ * so every live Roblox server picks it up within ~5 seconds even if MessagingService scope isn't enabled.
+ */
+async function pushToLiveQueue(payload) {
+  const queueKey = "DISCORD_LIVE_QUEUE";
+  const nowSec = Math.floor(Date.now() / 1000);
+  const existing = await getDataStoreEntry("PunishmentData", queueKey);
+  const list = Array.isArray(existing) ? existing : [];
+
+  // Keep only recent actions (last 90s) to keep the queue tiny
+  const pruned = list.filter((item) => item && nowSec - Number(item.ts || 0) <= 90).slice(-19);
+  pruned.push({
+    ...payload,
+    id: `${nowSec}_${crypto.randomBytes(4).toString("hex")}`,
+    ts: nowSec,
+  });
+
+  await setDataStoreEntry("PunishmentData", queueKey, pruned);
+  return true;
+}
+
+/**
+ * Delivers an instant live-server action via MessagingService (<1s) AND/OR DataStore live queue (~5s).
+ */
+async function deliverLiveAction(payload) {
+  let viaMessaging = false;
+  let viaQueue = false;
+
+  try {
+    await publishModAction(payload);
+    viaMessaging = true;
+  } catch (err) {
+    console.warn("[deliverLiveAction] MessagingService skipped:", err.message);
+  }
+
+  try {
+    await pushToLiveQueue(payload);
+    viaQueue = true;
+  } catch (err) {
+    console.warn("[deliverLiveAction] LiveQueue skipped:", err.message);
+  }
+
+  return {
+    liveBroadcast: viaMessaging || viaQueue,
+    method: viaMessaging ? "Instant (<1s)" : viaQueue ? "Instant (~5s)" : "Next Join",
+  };
+}
+
+/**
  * Permanent global ban across all servers.
  */
 async function globalBanPlayer(user, reason, staffLabel) {
   const key = `Player-${user.id}`;
-  const existing = (await getDataStoreEntry("PunishmentData", key)) || {};
+  let savedViaCloud = false;
 
-  const updated = {
-    IsPlayerMuted: Boolean(existing.IsPlayerMuted),
-    MuteReason: existing.MuteReason ?? null,
-    NameOfPersonWhoMuted: existing.NameOfPersonWhoMuted ?? null,
-    IsPlayerBanned: true,
-    BanReason: reason,
-    NameOfPersonWhoBanned: staffLabel,
-    BanExpiresAt: null,
-  };
-
-  await setDataStoreEntry("PunishmentData", key, updated);
-
-  let liveBroadcast = true;
   try {
-    await publishModAction({
-      action: "globalban",
-      userId: user.id,
-      username: user.name,
-      reason,
-      staff: staffLabel,
-    });
+    const existing = (await getDataStoreEntry("PunishmentData", key)) || {};
+    const updated = {
+      IsPlayerMuted: Boolean(existing.IsPlayerMuted),
+      MuteReason: existing.MuteReason ?? null,
+      NameOfPersonWhoMuted: existing.NameOfPersonWhoMuted ?? null,
+      IsPlayerBanned: true,
+      BanReason: reason,
+      NameOfPersonWhoBanned: staffLabel,
+      BanExpiresAt: null,
+    };
+    await setDataStoreEntry("PunishmentData", key, updated);
+    savedViaCloud = true;
   } catch (err) {
-    liveBroadcast = false;
-    console.warn("[globalBanPlayer] MessagingService warning:", err.message);
+    console.warn("[globalBanPlayer] Open Cloud DataStore skipped:", err.message);
   }
 
-  return { saved: true, liveBroadcast };
+  const live = await deliverLiveAction({
+    action: "globalban",
+    userId: user.id,
+    username: user.name,
+    reason,
+    staff: staffLabel,
+    saveInGame: !savedViaCloud,
+  });
+
+  return { saved: savedViaCloud, liveBroadcast: live.liveBroadcast, liveMethod: live.method };
 }
 
 /**
@@ -209,51 +258,51 @@ async function globalBanPlayer(user, reason, staffLabel) {
  */
 async function timeBanPlayer(user, durationSeconds, reason, staffLabel) {
   const key = `Player-${user.id}`;
-  const existing = (await getDataStoreEntry("PunishmentData", key)) || {};
   const expiresAt = Math.floor(Date.now() / 1000) + durationSeconds;
+  let savedViaCloud = false;
 
-  const updated = {
-    IsPlayerMuted: Boolean(existing.IsPlayerMuted),
-    MuteReason: existing.MuteReason ?? null,
-    NameOfPersonWhoMuted: existing.NameOfPersonWhoMuted ?? null,
-    IsPlayerBanned: true,
-    BanReason: reason,
-    NameOfPersonWhoBanned: staffLabel,
-    BanExpiresAt: expiresAt,
-  };
-
-  await setDataStoreEntry("PunishmentData", key, updated);
-
-  let liveBroadcast = true;
   try {
-    await publishModAction({
-      action: "timeban",
-      userId: user.id,
-      username: user.name,
-      reason,
-      staff: staffLabel,
-      expiresAt,
-    });
+    const existing = (await getDataStoreEntry("PunishmentData", key)) || {};
+    const updated = {
+      IsPlayerMuted: Boolean(existing.IsPlayerMuted),
+      MuteReason: existing.MuteReason ?? null,
+      NameOfPersonWhoMuted: existing.NameOfPersonWhoMuted ?? null,
+      IsPlayerBanned: true,
+      BanReason: reason,
+      NameOfPersonWhoBanned: staffLabel,
+      BanExpiresAt: expiresAt,
+    };
+    await setDataStoreEntry("PunishmentData", key, updated);
+    savedViaCloud = true;
   } catch (err) {
-    liveBroadcast = false;
-    console.warn("[timeBanPlayer] MessagingService warning:", err.message);
+    console.warn("[timeBanPlayer] Open Cloud DataStore skipped:", err.message);
   }
 
-  return { saved: true, liveBroadcast, expiresAt };
+  const live = await deliverLiveAction({
+    action: "timeban",
+    userId: user.id,
+    username: user.name,
+    reason,
+    staff: staffLabel,
+    expiresAt,
+    saveInGame: !savedViaCloud,
+  });
+
+  return { saved: savedViaCloud, liveBroadcast: live.liveBroadcast, liveMethod: live.method, expiresAt };
 }
 
 /**
  * Server ban: bans the player ONLY from the live server they are currently in.
  */
 async function serverBanPlayer(user, reason, staffLabel) {
-  await publishModAction({
+  const live = await deliverLiveAction({
     action: "serverban",
     userId: user.id,
     username: user.name,
     reason,
     staff: staffLabel,
   });
-  return { liveBroadcast: true };
+  return { liveBroadcast: live.liveBroadcast, liveMethod: live.method };
 }
 
 /**
@@ -261,45 +310,45 @@ async function serverBanPlayer(user, reason, staffLabel) {
  */
 async function unbanPlayer(user, staffLabel) {
   const key = `Player-${user.id}`;
-  const existing = (await getDataStoreEntry("PunishmentData", key)) || {};
+  let savedViaCloud = false;
 
-  const updated = {
-    IsPlayerMuted: Boolean(existing.IsPlayerMuted),
-    MuteReason: existing.MuteReason ?? null,
-    NameOfPersonWhoMuted: existing.NameOfPersonWhoMuted ?? null,
-    IsPlayerBanned: false,
-    BanReason: null,
-    NameOfPersonWhoBanned: null,
-    BanExpiresAt: null,
-  };
-
-  await setDataStoreEntry("PunishmentData", key, updated);
-
-  let liveBroadcast = true;
   try {
-    await publishModAction({
-      action: "unban",
-      userId: user.id,
-      username: user.name,
-      staff: staffLabel,
-    });
+    const existing = (await getDataStoreEntry("PunishmentData", key)) || {};
+    const updated = {
+      IsPlayerMuted: Boolean(existing.IsPlayerMuted),
+      MuteReason: existing.MuteReason ?? null,
+      NameOfPersonWhoMuted: existing.NameOfPersonWhoMuted ?? null,
+      IsPlayerBanned: false,
+      BanReason: null,
+      NameOfPersonWhoBanned: null,
+      BanExpiresAt: null,
+    };
+    await setDataStoreEntry("PunishmentData", key, updated);
+    savedViaCloud = true;
   } catch (err) {
-    liveBroadcast = false;
-    console.warn("[unbanPlayer] MessagingService warning:", err.message);
+    console.warn("[unbanPlayer] Open Cloud DataStore skipped:", err.message);
   }
 
-  return { saved: true, liveBroadcast };
+  const live = await deliverLiveAction({
+    action: "unban",
+    userId: user.id,
+    username: user.name,
+    staff: staffLabel,
+    saveInGame: !savedViaCloud,
+  });
+
+  return { saved: savedViaCloud, liveBroadcast: live.liveBroadcast, liveMethod: live.method };
 }
 
 async function kickPlayer(user, reason, staffLabel) {
-  await publishModAction({
+  const live = await deliverLiveAction({
     action: "kick",
     userId: user.id,
     username: user.name,
     reason,
     staff: staffLabel,
   });
-  return { liveBroadcast: true };
+  return { liveBroadcast: live.liveBroadcast, liveMethod: live.method };
 }
 
 async function comservePlayer(user, amount, reason, staffLabel) {
@@ -311,47 +360,49 @@ async function comservePlayer(user, amount, reason, staffLabel) {
     Admin: staffLabel,
   };
 
-  await setDataStoreEntry("CommunityServiceV1", key, csData);
-
-  let liveBroadcast = true;
+  let savedViaCloud = false;
   try {
-    await publishModAction({
-      action: "comserve",
-      userId: user.id,
-      username: user.name,
-      amount,
-      reason,
-      staff: staffLabel,
-    });
+    await setDataStoreEntry("CommunityServiceV1", key, csData);
+    savedViaCloud = true;
   } catch (err) {
-    liveBroadcast = false;
-    console.warn("[comservePlayer] MessagingService warning:", err.message);
+    console.warn("[comservePlayer] Open Cloud DataStore skipped:", err.message);
   }
 
-  return { saved: true, liveBroadcast };
+  const live = await deliverLiveAction({
+    action: "comserve",
+    userId: user.id,
+    username: user.name,
+    amount,
+    reason,
+    staff: staffLabel,
+    saveInGame: !savedViaCloud,
+  });
+
+  return { saved: savedViaCloud, liveBroadcast: live.liveBroadcast, liveMethod: live.method };
 }
 
 async function uncomservePlayer(user, staffLabel) {
   const key = `CS_${user.id}`;
   const csData = { CS: 0, CSMax: 0, Reason: "", Admin: "" };
 
-  await setDataStoreEntry("CommunityServiceV1", key, csData);
-
-  let liveBroadcast = true;
+  let savedViaCloud = false;
   try {
-    await publishModAction({
-      action: "uncomserve",
-      userId: user.id,
-      username: user.name,
-      amount: 0,
-      staff: staffLabel,
-    });
+    await setDataStoreEntry("CommunityServiceV1", key, csData);
+    savedViaCloud = true;
   } catch (err) {
-    liveBroadcast = false;
-    console.warn("[uncomservePlayer] MessagingService warning:", err.message);
+    console.warn("[uncomservePlayer] Open Cloud DataStore skipped:", err.message);
   }
 
-  return { saved: true, liveBroadcast };
+  const live = await deliverLiveAction({
+    action: "uncomserve",
+    userId: user.id,
+    username: user.name,
+    amount: 0,
+    staff: staffLabel,
+    saveInGame: !savedViaCloud,
+  });
+
+  return { saved: savedViaCloud, liveBroadcast: live.liveBroadcast, liveMethod: live.method };
 }
 
 async function checkPlayerStatus(user) {

@@ -16,7 +16,6 @@ if (!DISCORD_TOKEN || DISCORD_TOKEN.includes("PASTE_YOUR_")) {
   process.exit(1);
 }
 
-// Health check server for Render / Railway (binds automatically when PORT is provided)
 if (process.env.PORT) {
   const port = Number(process.env.PORT);
   http
@@ -85,7 +84,6 @@ client.on("interactionCreate", async (interaction) => {
 
   const cmd = interaction.commandName;
 
-  // /players is public so anyone can see live player count & active servers
   if (cmd === "players") {
     await interaction.deferReply();
     try {
