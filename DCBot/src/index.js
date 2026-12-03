@@ -5,6 +5,8 @@ const roblox = require("./robloxApi");
 const { deployCommands } = require("./deploy-commands");
 
 const DISCORD_TOKEN = process.env.DISCORD_TOKEN;
+const DISCORD_GUILD_ID = (process.env.DISCORD_GUILD_ID || "").trim();
+const OWNER_DISCORD_ID = (process.env.OWNER_DISCORD_ID || "").trim();
 const LOG_WEBHOOK_URL = process.env.LOG_WEBHOOK_URL || "";
 const STAFF_ROLE_IDS = (process.env.STAFF_ROLE_IDS || "")
   .split(",")
@@ -28,9 +30,13 @@ if (process.env.PORT) {
     });
 }
 
-const client = new Client({
-  intents: [GatewayIntentBits.Guilds],
-});
+const intents = [GatewayIntentBits.Guilds];
+if (OWNER_DISCORD_ID) {
+  intents.push(GatewayIntentBits.GuildPresences, GatewayIntentBits.GuildMembers);
+}
+
+const client = new Client({ intents });
+let botMirroredOnline = true;
 
 function hasStaffPermission(interaction) {
   if (!interaction.member) return false;
@@ -64,19 +70,61 @@ async function sendAuditWebhook(embed) {
 
 async function updateBotPresence() {
   if (!client.user) return;
+  if (OWNER_DISCORD_ID && !botMirroredOnline) {
+    client.user.setStatus("invisible");
+    return;
+  }
   try {
     const stats = await roblox.getGameStats();
     const label = stats.playing === 1 ? "1 player in NEW GEN CITY" : `${stats.playing} players in NEW GEN CITY`;
-    client.user.setActivity(label, { type: ActivityType.Watching });
+    client.user.setPresence({
+      status: "online",
+      activities: [{ name: label, type: ActivityType.Watching }],
+    });
   } catch (err) {
     console.warn("[Presence] Could not refresh player count:", err.message);
   }
 }
 
-client.once("ready", () => {
+function applyOwnerStatus(status) {
+  const isOwnerOnline = status === "online" || status === "idle" || status === "dnd";
+  botMirroredOnline = isOwnerOnline;
+  if (!client.user) return;
+  if (isOwnerOnline) {
+    console.log(`[Mirror] Owner is ${status} -> Setting bot ONLINE`);
+    updateBotPresence();
+  } else {
+    console.log(`[Mirror] Owner is ${status || "offline"} -> Setting bot INVISIBLE (appears offline)`);
+    client.user.setPresence({ status: "invisible", activities: [] });
+  }
+}
+
+client.once("ready", async () => {
   console.log(`Logged in as ${client.user.tag} — Ready for NEW GEN CITY RP moderation!`);
-  updateBotPresence();
+
+  if (OWNER_DISCORD_ID) {
+    try {
+      const guild =
+        (DISCORD_GUILD_ID && client.guilds.cache.get(DISCORD_GUILD_ID)) ||
+        client.guilds.cache.first();
+      if (guild) {
+        const member = await guild.members.fetch({ user: OWNER_DISCORD_ID, withPresences: true }).catch(() => null);
+        applyOwnerStatus(member?.presence?.status || "offline");
+      }
+    } catch (err) {
+      console.warn("[Mirror] Initial owner status check failed:", err.message);
+    }
+  } else {
+    updateBotPresence();
+  }
+
   setInterval(updateBotPresence, 60 * 1000);
+});
+
+client.on("presenceUpdate", (_oldPresence, newPresence) => {
+  if (!OWNER_DISCORD_ID || !newPresence) return;
+  if (newPresence.userId !== OWNER_DISCORD_ID) return;
+  applyOwnerStatus(newPresence.status);
 });
 
 client.on("interactionCreate", async (interaction) => {
